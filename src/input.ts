@@ -109,13 +109,13 @@ export function checkUpdate(raw: unknown, settings: TagsSettings): TagChange {
   const issues: ValidationIssue[] = []
   const body = objectOf(raw, ['name', 'slug', 'order'], issues)
   if (body === undefined) throw invalid(issues)
-  if (Object.keys(body).length === 0) throw invalid([issue([], 'nothing_to_change')])
   const name = body['name'] === undefined ? undefined : nameOf(body['name'], ['name'], issues, true)
   const order = orderOf(body['order'], ['order'], issues)
   let slug: string | undefined
   if (body['slug'] !== undefined) slug = slugOf(body['slug'], ['slug'], settings, issues)
   else if (name !== undefined) slug = derived(name, ['name'], settings, issues)
   if (issues.length > 0) throw invalid(issues)
+  if (Object.keys(body).length === 0) throw invalid([issue([], 'nothing_to_change')])
   return {
     ...(name === undefined ? {} : { name }),
     ...(slug === undefined ? {} : { slug }),
