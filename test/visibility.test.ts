@@ -65,6 +65,31 @@ describe('the tag list says nothing about tags the reader may not view', () => {
   })
 })
 
+describe('the scan budget', () => {
+  it('never puts a hidden row in a cursor; a longer hidden run ends the list for that reader', async () => {
+    const fx = await tagsApp()
+    await fx.as(undefined, (service) => service.create({ name: 'Before', type: 'topic' }))
+    await fx.raw(
+      sql`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1001) INSERT INTO tags (type, name, slug, sort_order) SELECT 'secret', 'h' || i, 'h' || i, 0 FROM n`,
+    )
+    await fx.as(undefined, (service) => service.create({ name: 'After', type: 'topic' }))
+    const first = await fx.json('GET', '/api/_tags?limit=5', { actor: OWNER })
+    expect((first.body['data'] as { slug: string }[]).map((t) => t.slug)).toEqual(['before'])
+    const cursor = (first.body['meta'] as { next_cursor: string | null }).next_cursor
+    const before = (first.body['data'] as { id: number }[])[0]?.id
+    expect(cursor).toBe(`0.${before}`)
+    const second = await fx.json('GET', `/api/_tags?limit=5&cursor=${cursor}`, { actor: OWNER })
+    expect(second.body['data']).toEqual([])
+    expect(second.body['meta']).toEqual({ limit: 5, next_cursor: null })
+    // The tags are still reachable through a narrower list.
+    const narrow = await fx.json('GET', '/api/_tags?type=topic', { actor: OWNER })
+    expect((narrow.body['data'] as { slug: string }[]).map((t) => t.slug)).toEqual([
+      'before',
+      'after',
+    ])
+  })
+})
+
 describe('names of hidden tags are answered like missing ones', () => {
   it('without create: the same 403 for a hidden and a missing name', async () => {
     const fx = await tagsApp()

@@ -154,9 +154,10 @@ export const DEFAULT_PAGE_SIZE = 25
 export const MAX_PAGE_SIZE = 100
 /**
  * The most tag rows one list request reads while skipping tags the guard hides. When a page hits
- * it, the page ends early with a cursor to continue from (RFC §6).
+ * it, the page ends early: its cursor continues from the last tag it shows (never from a hidden
+ * row), and a run of more hidden tags than this ends the list for that reader (RFC §6).
  */
-export const MAX_SCAN = 2000
+export const MAX_SCAN = 1000
 
 const SCAN_BATCH = 200
 
@@ -288,7 +289,10 @@ export class TagService {
           data.push(tag)
         }
         after = { order: tag.order, id: tag.id }
-        if (scanned >= MAX_SCAN) return { data, limit, nextCursor: cursorText(after) }
+        // Out of budget: continue from the last tag shown, never from a hidden row (a cursor must
+        // not carry a hidden tag's position). A run of more hidden tags than the budget ends the
+        // list for this reader (RFC §6).
+        if (scanned >= MAX_SCAN) return { data, limit, nextCursor: cursorText(data.at(-1)) }
       }
       if (rows.length < SCAN_BATCH) return { data, limit, nextCursor: null }
     }
