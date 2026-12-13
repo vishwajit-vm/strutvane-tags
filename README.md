@@ -54,11 +54,20 @@ const list = await tags().of(post)                                        // [{ 
 
 await tags().create({ name: 'Security', type: 'topic', order: 1 })
 await tags().update(3, { name: 'Security advisories' })                   // the slug follows the name
-await tags().list({ type: 'topic', search: 'sec', page: 1, limit: 25 })
+await tags().list({ type: 'topic', search: 'sec', limit: 25 })          // { data, nextCursor }
 await tags().delete(3)                                                    // removed from every record
 ```
 
 A record is a model instance of a listed table, or `{ table, id }`. App code is trusted like the ORM (no policy checks), but always runs in the current tenant. Mistakes are `TagsError`s with a `code` and, for input, every issue at once.
+
+**Register your model class** when it has global scopes or its own connection, so record lookups (app code and the API) go through it:
+
+```ts
+// app/providers/app.provider.ts, in boot(app)
+app.make(TagServiceToken).register(Post)   // TagServiceToken from '@strutvane/tags'
+```
+
+Without it, a plain model over the table is used, and the record policy's `view` and `update` must enforce everything on their own. Framework and identity tables (`users`, `teams`, `team_*`, …) can't be made taggable.
 
 ### Query helpers
 
@@ -83,10 +92,10 @@ Mounted in the `api` group (CSRF on unsafe methods, rate limiting). Every answer
 
 | Route | Body | Needs |
 |---|---|---|
-| `GET /api/_tags?type=&q=&page=&limit=` | | `viewAny` on `Tag`; each tag also `view` |
-| `POST /api/_tags` | `{ name, type?, slug?, order? }` | `create` on `Tag` |
+| `GET /api/_tags?type=&q=&cursor=&limit=` | | `viewAny` on `Tag`; each tag also `view` |
+| `POST /api/_tags` | `{ name, type?, order? }` | `create` on `Tag` (it sees `{ type, name, slug }`) |
 | `GET /api/_tags/{tag}` | | `view` on the tag |
-| `PATCH /api/_tags/{tag}` | `{ name?, slug?, order? }` | `view` + `update` on the tag |
+| `PATCH /api/_tags/{tag}` | `{ name?, order? }` | `view` + `update` on the tag |
 | `DELETE /api/_tags/{tag}` | | `view` + `delete` on the tag |
 | `GET /api/_tags/{table}/{id}?type=` | | `view` on the record |
 | `PUT /api/_tags/{table}/{id}` | `{ tags: [ids or names], type? }` | `view` + `update` on the record; `create` on `Tag` for new names |
@@ -96,11 +105,15 @@ Mounted in the `api` group (CSRF on unsafe methods, rate limiting). Every answer
 - **Deny by default.** No policy, a missing method, an error or any answer but `true` denies. The installer's `app/policies/tag.policy.ts` denies everything until you edit it.
 - **The same 404** for an unlisted table, a malformed id, a missing, trashed or other team's record, a record you may not view, and for a missing, other team's or hidden tag. In a body, such a tag is the issue `unknown_tag`.
 - **Hidden tags stay put:** a sync or detach changes only links to tags the caller may `view`.
+- **Paging over visible tags only:** `meta.next_cursor` comes from tags the reader may view; pass it back as `cursor`.
+- **Hidden names answer like missing ones** when attaching by name; a tag its creator couldn't view is never kept.
+- **Without a team** (tenancy on), every route answers `403 tags_tenant_required`.
 - `type=` (empty) lists untyped tags; `q` is the start of a name.
+- **Keep `view` and `create` consistent per type:** whoever may create tags of a type learns which names of it are taken. Give hidden tags their own type. Other residual risks: [`RFC.md`](RFC.md) §6.
 
 ## Names and slugs
 
-Names are kept as typed (NFC, trimmed, spaces collapsed, at most 100 characters) and refused if they contain control, bidi, zero-width or private-use characters. Slugs are derived: NFKC (so `ＰａｙＰａｌ` is `paypal`), lower case, invisible characters removed, accents folded on Latin letters (`Crème` → `creme`), punctuation and emoji as `-`, and one script per slug: `pаypal` with a Cyrillic `а` is refused. Non-Latin tags keep their letters (`работа`, `東京-tokyo`). A slug you send must already be in this form. The same slug in the same type is the same tag (`409 tags_duplicate`), never `-2`. Details: [`RFC.md`](RFC.md) §4.
+Names are kept as typed (NFC, trimmed, spaces collapsed, at most 100 characters) and refused if they contain control, bidi, zero-width or private-use characters. Slugs are derived: NFKC (so `ＰａｙＰａｌ` is `paypal`), lower case, invisible characters removed, accents folded on Latin letters (`Crème` → `creme`), punctuation and emoji as `-`, and one script per slug: `pаypal` with a Cyrillic `а` is refused. Non-Latin tags keep their letters (`работа`, `東京-tokyo`). Slugs are never sent: they always follow the name (also on rename). The same slug in the same type is the same tag (`409 tags_duplicate`), never `-2`. Details: [`RFC.md`](RFC.md) §4.
 
 ## Not in 0.1
 

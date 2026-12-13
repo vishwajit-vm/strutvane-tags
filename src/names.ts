@@ -20,10 +20,56 @@ export const MODEL_NAME: RegExp = /^[A-Z][A-Za-z0-9]{0,99}$/
 
 /** A record key in a URL: an integer id or a UUID. */
 export const RECORD_KEY: RegExp =
-  /^(?:[1-9][0-9]{0,15}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
+  /^(?:[1-9][0-9]{0,14}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
 
-/** A tag id in a URL or a body: a positive integer (`t.id()`). */
-export const TAG_ID: RegExp = /^[1-9][0-9]{0,15}$/
+/** A tag id in a URL or a body: a positive integer (`t.id()`), a safe JavaScript integer. */
+export const TAG_ID: RegExp = /^[1-9][0-9]{0,14}$/
+
+/**
+ * Framework and identity tables that can't be made taggable: their own packages own them, and in a
+ * tenancy app most are global (`users`), so a tag route over them would answer for rows of every
+ * team. A copy of the framework's internal list (its `isInternalTable` is not exported on 0.4.2,
+ * RFC §9), plus `team_*` tables.
+ */
+export const INTERNAL_TABLES: ReadonlySet<string> = new Set([
+  'migrations',
+  'seeders',
+  'users',
+  'sessions',
+  'cache',
+  'cache_locks',
+  'jobs',
+  'job_batches',
+  'job_batch_jobs',
+  'failed_jobs',
+  'queue_locks',
+  'queue_outbox',
+  'queue_completed',
+  'notifications',
+  'schedule_locks',
+  'password_reset_tokens',
+  'personal_access_tokens',
+  'passkeys',
+  'roles',
+  'permissions',
+  'user_roles',
+  'role_permissions',
+  'team_members',
+  'team_invitations',
+  'teams',
+  'audit_events',
+  'strutvane_migrations',
+])
+
+/**
+ * Is `table` a framework or identity table (never taggable)?
+ *
+ * @example
+ * isInternalTable('team_members') // true
+ */
+export function isInternalTable(table: string): boolean {
+  return INTERNAL_TABLES.has(table) || table.startsWith('team_')
+}
 
 /** The tags table. */
 export const TAGS_TABLE = 'tags'

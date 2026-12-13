@@ -173,6 +173,11 @@ type ModelBaseShape = new () => { belongsToMany(...args: readonly unknown[]): un
 export const Post: TestModel = (() => {
   const Base = untyped('posts') as unknown as ModelBaseShape
   class PostModel extends Base {
+    /** An app-level rule the tags package must honour once the class is registered. */
+    static globalScopes = {
+      hideArchived: (query: { where(column: string, operator: string, value: unknown): unknown }) =>
+        query.where('title', '!=', 'archived'),
+    }
     tags(): unknown {
       return this.belongsToMany(Tag, 'post_tag')
     }

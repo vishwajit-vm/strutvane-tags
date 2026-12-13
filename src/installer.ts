@@ -48,10 +48,11 @@ export const installer: DevkitInstaller = {
     if (!(await ctx.fs.exists(MIGRATION_PATH))) {
       const { tenancy, column } = await tenancyOf(ctx)
       await ctx.fs.write(MIGRATION_PATH, migrationSource(tenancy, column))
-      if (tenancy)
-        ctx.log.info(
-          'Tenancy is on: tags get a tenant column (and row-level security on PostgreSQL).',
-        )
+      ctx.log.info(
+        tenancy
+          ? `Tenancy is on: tags get the tenant column ${column} (and row-level security on PostgreSQL).`
+          : 'Tenancy is off: tags are shared by the whole app. If the app has teams, run install:tags --tenancy before migrating.',
+      )
     }
     await ctx.app.addProvider(PROVIDER)
     await ctx.app.addConfig(CONFIG)

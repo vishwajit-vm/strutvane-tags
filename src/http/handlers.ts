@@ -26,6 +26,7 @@
  */
 import type { AuthUser, HttpContext, PolicyRegistry } from '@strutvane/framework'
 import type { Logger } from '@strutvane/framework/contracts'
+import { currentTenant } from '@strutvane/framework/database'
 import { isTagsError, isTenantRequired, TagsError } from '../errors.ts'
 import { checkRefsBody } from '../input.ts'
 import { TABLE_NAME } from '../names.ts'
@@ -39,13 +40,15 @@ import { json, problem, problemFrom } from './respond.ts'
  * What the handlers need.
  *
  * @example
- * createHandlers({ service, policies: () => app.make(PolicyRegistryToken), logger })
+ * createHandlers({ service, policies: () => app.make(PolicyRegistryToken), logger, tenancy: false })
  */
 export interface HandlerOptions {
   readonly service: TagService
   /** The app's policy registry, resolved per request. */
   readonly policies: () => PolicyRegistry
   readonly logger: Logger
+  /** The app uses tenancy (`config/tenancy.ts`): every route then needs a current tenant. */
+  readonly tenancy: boolean
 }
 
 /**
@@ -83,6 +86,9 @@ export function createHandlers(options: HandlerOptions): TagsHandlers {
   ): Promise<Response> => {
     try {
       if (ctx.user === null) return problem('tags_unauthenticated')
+      // Before anything else: without a team, every route answers alike (taggable tables and
+      // existing tags are not told apart by a 403 from one and a 404 from another).
+      if (options.tenancy && currentTenant() === undefined) return problem('tags_tenant_required')
       return await work(ctx.user, options.policies())
     } catch (error) {
       if (isTagsError(error)) return problemFrom(error)
@@ -141,25 +147,26 @@ export function createHandlers(options: HandlerOptions): TagsHandlers {
       serve(ctx, async (user, registry) => {
         if (!(await mayTag(registry, 'viewAny', user))) return problem('tags_forbidden')
         const query = parseListQuery(ctx.query)
+        // The guard filters before paging, so a page and its cursor only reflect tags the
+        // reader may view.
         const page = await service.list({
           ...(query.type === undefined ? {} : { type: query.type }),
           ...(query.search === undefined ? {} : { search: query.search }),
-          page: query.page,
+          ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
           limit: query.limit,
+          guard: policyGuard(registry, user),
         })
-        const guard = policyGuard(registry, user)
-        const data = []
-        for (const tag of page.data) if (await guard.visible(tag)) data.push(tag)
         return json(200, {
-          data,
-          meta: { page: page.page, limit: page.limit, has_more: page.hasMore },
+          data: page.data,
+          meta: { limit: page.limit, next_cursor: page.nextCursor },
         })
       }),
     create: (ctx) =>
       serve(ctx, async (user, registry) => {
         parseNoQuery(ctx.query)
-        if (!(await mayTag(registry, 'create', user))) return problem('tags_forbidden')
-        return json(201, { data: await service.create(await ctx.body()) })
+        // `create` sees the would-be tag (its type, name and slug), so the body is checked first.
+        const body: unknown = await ctx.body()
+        return json(201, { data: await service.create(body, policyGuard(registry, user)) })
       }),
     show: (ctx) =>
       serve(ctx, async (user, registry) => {

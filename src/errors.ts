@@ -126,6 +126,7 @@ export const ISSUE_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
   wrong_type: 'This tag has another type.',
   too_many_tags: 'A record may carry at most :max tags.',
   nothing_to_change: 'Give at least one field to change.',
+  invalid_cursor: 'The cursor must be the next_cursor of a previous page.',
 })
 
 /** The most issues one problem carries. */

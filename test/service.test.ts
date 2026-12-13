@@ -42,7 +42,7 @@ for (const engine of ENGINES)
           'tags_duplicate',
         )
         expect(await code(service.create({ name: 'x', slug: 'release-notes' }))).toBe(
-          'tags_duplicate',
+          'tags_validation_failed:slug=unknown_key',
         )
         expect(await service.find(news.id)).toEqual(news)
         expect(await service.find(999)).toBeUndefined()
@@ -50,25 +50,32 @@ for (const engine of ENGINES)
         await service.create({ name: 'Second', type: 'topic', order: 1 })
         const page = await service.list({ type: 'topic' })
         expect(names(page.data)).toEqual(['release-notes', 'second', 'security'])
-        expect(page.hasMore).toBe(false)
+        expect(page.nextCursor).toBeNull()
         expect(names((await service.list({ type: null })).data)).toEqual(['release-notes'])
         expect(names((await service.list({ search: 'Se' })).data)).toEqual(['second', 'security'])
-        const paged = await service.list({ limit: 2, page: 2 })
-        expect(paged.data).toHaveLength(2)
-        expect(paged.hasMore).toBe(false)
-        expect((await service.list({ limit: 2 })).hasMore).toBe(true)
+        const first = await service.list({ limit: 2 })
+        expect(first.nextCursor).toBe(`0.${plain.id}`)
+        const second = await service.list({ limit: 2, cursor: first.nextCursor ?? '' })
+        expect(names(second.data)).toEqual(['second', 'security'])
+        expect(second.nextCursor).toBeNull()
         const renamed = await service.update(news.id, { name: 'Changelog' })
         expect(renamed).toMatchObject({ name: 'Changelog', slug: 'changelog' })
         expect(await service.update(news.id, { order: 9 })).toMatchObject({
           order: 9,
           slug: 'changelog',
         })
-        expect(await code(service.update(news.id, { slug: 'security' }))).toBe('tags_duplicate')
+        expect(await code(service.update(news.id, { name: 'SECURITY' }))).toBe('tags_duplicate')
+        expect(await code(service.update(news.id, { slug: 'x' }))).toBe(
+          'tags_validation_failed:slug=unknown_key',
+        )
         expect(await code(service.update(12345, { order: 1 }))).toBe('tags_not_found')
         expect(await service.delete(news.id)).toBe(true)
         expect(await service.delete(news.id)).toBe(false)
-        expect(await code(service.list({ page: 0 }))).toBe(
-          'tags_validation_failed:page=out_of_range',
+        expect(await code(service.list({ limit: 0 }))).toBe(
+          'tags_validation_failed:limit=out_of_range',
+        )
+        expect(await code(service.list({ cursor: 'x' }))).toBe(
+          'tags_validation_failed:cursor=invalid_cursor',
         )
         expect(await code(service.list({ search: '!!' }))).toBe(
           'tags_validation_failed:search=no_letters',

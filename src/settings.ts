@@ -9,6 +9,7 @@
  */
 import { TagsError } from './errors.ts'
 import {
+  isInternalTable,
   MODEL_NAME,
   modelNameFor,
   pivotFor,
@@ -100,6 +101,8 @@ function models(raw: unknown): Readonly<Record<string, TaggableSettings>> {
     const where = `models.${table.slice(0, 64)}`
     if (!TABLE_NAME.test(table)) throw setting(where, 'a table name (lowercase, digits, _)')
     if (table === TAGS_TABLE) throw setting(where, 'another table (tags can not be tagged)')
+    if (isInternalTable(table))
+      throw setting(where, 'an app table (framework and identity tables can not be tagged)')
     if (!isPlainObject(value)) throw setting(where, "an object, such as {} or { model: 'Post' }")
     for (const key of Object.keys(value))
       if (!(MODEL_KEYS as readonly string[]).includes(key))

@@ -32,6 +32,7 @@ import {
 } from './input.ts'
 import { RECORD_KEY, TAG_ID, TYPE_NAME } from './names.ts'
 import {
+  type ModelClassLike,
   type ModelRow,
   type MutableRow,
   type RowModel,
@@ -61,11 +62,24 @@ export interface TagView {
  * from the app's policies; app code uses {@link OPEN_GUARD}.
  *
  * @example
- * const guard: TagGuard = { visible: async (tag) => tag.type !== 'internal', mayCreate: async () => false }
+ * const guard: TagGuard = { visible: async (tag) => tag.type !== 'internal', mayCreate: async (draft) => draft.type !== 'internal' }
  */
 export interface TagGuard {
   visible(tag: TagView): Promise<boolean>
-  mayCreate(): Promise<boolean>
+  mayCreate(draft: TagDraft): Promise<boolean>
+}
+
+/**
+ * A tag about to be created, as the `create` policy sees it (so an app can say "only admins
+ * create `priority` tags").
+ *
+ * @example
+ * const draft: TagDraft = { type: 'topic', name: 'Security', slug: 'security' }
+ */
+export interface TagDraft {
+  readonly type: string | null
+  readonly name: string
+  readonly slug: string
 }
 
 /** The guard of app code: every tag of the tenant is visible, and missing names are created. */
@@ -107,37 +121,47 @@ export interface LinkResult {
 }
 
 /**
- * One page of tags.
+ * One page of tags. `nextCursor` continues after the last tag of this page, and is `null` when no
+ * further tag the guard lets through exists (it is computed from visible tags only).
  *
  * @example
- * const page: TagPage = { data: [], page: 1, limit: 25, hasMore: false }
+ * const page: TagPage = { data: [], limit: 25, nextCursor: null }
  */
 export interface TagPage {
   readonly data: readonly TagView[]
-  readonly page: number
   readonly limit: number
-  readonly hasMore: boolean
+  readonly nextCursor: string | null
 }
 
 /**
  * Filters for {@link TagService.list}. `type: null` lists untyped tags; `search` is a prefix of
- * the slug (normalised like a name).
+ * the slug (normalised like a name); `cursor` is a page's `nextCursor`; only tags the guard lets
+ * through are listed.
  *
  * @example
- * const filters: ListOptions = { type: 'topic', search: 'sec', page: 1, limit: 25 }
+ * const filters: ListOptions = { type: 'topic', search: 'sec', limit: 25 }
  */
 export interface ListOptions {
   readonly type?: string | null
   readonly search?: string
-  readonly page?: number
+  readonly cursor?: string
   readonly limit?: number
+  readonly guard?: TagGuard
 }
 
 /** Tags one page lists by default, and at most. */
 export const DEFAULT_PAGE_SIZE = 25
 export const MAX_PAGE_SIZE = 100
-/** The deepest page (offset paging over a team's vocabulary). */
-export const MAX_PAGE = 1000
+/**
+ * The most tag rows one list request reads while skipping tags the guard hides. When a page hits
+ * it, the page ends early with a cursor to continue from (RFC §6).
+ */
+export const MAX_SCAN = 2000
+
+const SCAN_BATCH = 200
+
+/** A list cursor: the `order` and id of the last tag a page covered. */
+const CURSOR = /^([0-9]{1,7})\.([1-9][0-9]{0,14})$/
 
 type Mode = 'attach' | 'detach' | 'sync'
 
@@ -157,6 +181,27 @@ export class TagService {
   constructor(settings: TagsSettings, tag: RowModel<MutableRow> = tagModel()) {
     this.settings = settings
     this.#tag = tag
+  }
+
+  /**
+   * Use the app's own model class for a taggable table, so record lookups get its global scopes
+   * and its connection (otherwise a plain model over the table is used, and the record policy's
+   * `view` and `update` must enforce everything on their own; RFC §6). Call it in a provider's
+   * `boot()`.
+   *
+   * @throws TagsError `tags_not_taggable` when the class's table isn't listed in `config/tags.ts`
+   * @example
+   * app.make(TagServiceToken).register(Post)
+   */
+  register(model: ModelClassLike): void {
+    const candidate: unknown = model
+    if (typeof candidate !== 'function' || typeof model.table !== 'string')
+      throw new TagsError('tags_not_taggable', { message: 'register() needs a model class.' })
+    const settings = this.taggable(model.table)
+    this.#models.set(
+      settings.table,
+      taggableModel(model, settings.pivot, settings.foreignKey, this.#tag),
+    )
   }
 
   /**
@@ -204,23 +249,49 @@ export class TagService {
    * await service.list({ type: 'topic', search: 'sec' })
    */
   async list(options: ListOptions = {}): Promise<TagPage> {
-    const page = bounded(options.page ?? 1, 1, MAX_PAGE, 'page')
     const limit = bounded(options.limit ?? DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE, 'limit')
-    let query = this.#tag.query()
-    // A filter, not a write: a type outside `types` simply lists nothing.
-    if (options.type !== undefined) query = query.where('type', filterType(options.type))
+    const guard = options.guard ?? OPEN_GUARD
+    let after = options.cursor === undefined ? undefined : cursorOf(options.cursor)
+    let prefix: string | undefined
     if (options.search !== undefined) {
-      const prefix = slugFor(options.search)
-      if (!prefix.ok) throw invalid([issue(['search'], prefix.issue, {}, 'search')])
-      query = query.whereStartsWith('slug', prefix.value)
+      const slug = slugFor(options.search)
+      if (!slug.ok) throw invalid([issue(['search'], slug.issue, {}, 'search')])
+      prefix = slug.value
     }
-    const rows = await query
-      .orderBy('sort_order', 'asc')
-      .orderBy('id', 'asc')
-      .offset((page - 1) * limit)
-      .limit(limit + 1)
-      .get()
-    return { data: rows.slice(0, limit).map(viewOf), page, limit, hasMore: rows.length > limit }
+    // Paging walks the tags in (order, id) order and keeps only those the guard lets through, so
+    // neither the page nor its cursor says anything about tags the caller may not view.
+    const data: TagView[] = []
+    let scanned = 0
+    for (;;) {
+      let query = this.#tag.query()
+      // A filter, not a write: a type outside `types` simply lists nothing.
+      if (options.type !== undefined) query = query.where('type', filterType(options.type))
+      if (prefix !== undefined) query = query.whereStartsWith('slug', prefix)
+      if (after !== undefined) {
+        const { order, id } = after
+        query = query.where((group) =>
+          group
+            .where('sort_order', '>', order)
+            .orWhere((same) => same.where('sort_order', order).where('id', '>', id)),
+        )
+      }
+      const rows = await query
+        .orderBy('sort_order', 'asc')
+        .orderBy('id', 'asc')
+        .limit(SCAN_BATCH)
+        .get()
+      for (const row of rows) {
+        const tag = viewOf(row)
+        scanned++
+        if (await guard.visible(tag)) {
+          if (data.length === limit) return { data, limit, nextCursor: cursorText(data.at(-1)) }
+          data.push(tag)
+        }
+        after = { order: tag.order, id: tag.id }
+        if (scanned >= MAX_SCAN) return { data, limit, nextCursor: cursorText(after) }
+      }
+      if (rows.length < SCAN_BATCH) return { data, limit, nextCursor: null }
+    }
   }
 
   /**
@@ -243,29 +314,48 @@ export class TagService {
   async tagRow(id: number | string): Promise<MutableRow | undefined> {
     const text = String(id)
     if (!TAG_ID.test(text)) return undefined
-    return this.#tag.query().find(Number(text))
-  }
-
-  /**
-   * Create a tag (`{ name, type?, slug?, order? }`).
-   *
-   * @throws TagsError `tags_validation_failed`, `tags_duplicate`
-   * @example
-   * await service.create({ name: 'Security', type: 'topic' })
-   */
-  async create(input: unknown): Promise<TagView> {
-    const fields = checkCreate(input, this.settings)
     try {
-      return viewOf(await this.#insert(fields))
+      return await this.#tag.query().find(Number(text))
     } catch (error) {
-      if (isUniqueViolation(error)) throw new TagsError('tags_duplicate')
+      if (error instanceof Error && error.name === 'CastError') return undefined
       throw error
     }
   }
 
   /**
-   * Rename or reorder a tag (`{ name?, slug?, order? }`); a new name re-derives the slug unless
-   * one is given.
+   * Create a tag (`{ name, type?, order? }`; the slug comes from the name). With a guard (the
+   * HTTP API), `mayCreate` sees the would-be tag first, and a tag its creator could not view is
+   * refused (`tags_forbidden`) and not kept.
+   *
+   * @throws TagsError `tags_validation_failed`, `tags_forbidden`, `tags_duplicate`
+   * @example
+   * await service.create({ name: 'Security', type: 'topic' })
+   */
+  async create(input: unknown, guard: TagGuard = OPEN_GUARD): Promise<TagView> {
+    const fields = checkCreate(input, this.settings)
+    if (!(await guard.mayCreate(draftOf(fields.name, fields.slug, fields.type)))) throw forbidden()
+    try {
+      return await this.#tag.transaction(async () => {
+        const tag = viewOf(await this.#insert(fields))
+        if (!(await guard.visible(tag))) throw forbidden()
+        return tag
+      })
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error
+      // Taken: by a tag the caller may view (a plain duplicate), or by one it may not, which is
+      // answered like creating a tag it could not view, so the two can't be told apart.
+      const holder = await this.#tag
+        .query()
+        .where('type', fields.type)
+        .where('slug', fields.slug)
+        .first()
+      if (holder !== undefined && !(await guard.visible(viewOf(holder)))) throw forbidden()
+      throw new TagsError('tags_duplicate')
+    }
+  }
+
+  /**
+   * Rename or reorder a tag (`{ name?, order? }`); a new name gets its slug derived again.
    *
    * @throws TagsError `tags_not_found`, `tags_validation_failed`, `tags_duplicate`
    * @example
@@ -398,7 +488,7 @@ export class TagService {
   ): Promise<LinkResult> {
     const { type, guard } = options
     return this.#tag.transaction(async () => {
-      const current = (await row.tags().get()).map(viewOf)
+      const current = (await row.tagLinks().get()).map(viewOf)
       const linked = new Set(current.map((tag) => tag.id))
       const wanted =
         refs === undefined
@@ -422,7 +512,7 @@ export class TagService {
       const total = current.length - remove.length + add.length
       if (add.length > 0 && total > this.settings.maxTagsPerRecord)
         throw invalid([issue(['tags'], 'too_many_tags', { max: this.settings.maxTagsPerRecord })])
-      if (remove.length > 0) await row.tags().detach(remove.map((tag) => tag.id))
+      if (remove.length > 0) await row.tagLinks().detach(remove.map((tag) => tag.id))
       if (add.length > 0)
         await this.#link(
           row,
@@ -471,31 +561,45 @@ export class TagService {
         bySlug.set(view.slug, view)
       }
     const issues = []
-    const found: (TagView | TagRef)[] = []
+    const found: (TagView | NameRef)[] = []
     for (const ref of refs) {
-      const tag = ref.kind === 'id' ? byId.get(ref.id) : bySlug.get(ref.slug)
-      if (tag === undefined) {
-        if (ref.kind === 'name' && options.create) found.push(ref)
-        else issues.push(issue(['tags', ref.index], 'unknown_tag'))
+      if (ref.kind === 'id') {
+        const tag = byId.get(ref.id)
+        // A tag the caller may not view is reported exactly like a missing one.
+        if (tag === undefined || !(await options.guard.visible(tag)))
+          issues.push(issue(['tags', ref.index], 'unknown_tag'))
+        else if (type !== undefined && (tag.type ?? '') !== type)
+          issues.push(issue(['tags', ref.index], 'wrong_type'))
+        else found.push(tag)
         continue
       }
-      // A tag the caller may not view is reported exactly like a missing one.
-      if (!(await options.guard.visible(tag)))
-        issues.push(issue(['tags', ref.index], 'unknown_tag'))
-      else if (type !== undefined && (tag.type ?? '') !== type)
-        issues.push(issue(['tags', ref.index], 'wrong_type'))
-      else found.push(tag)
+      const tag = bySlug.get(ref.slug)
+      if (tag !== undefined && (await options.guard.visible(tag))) found.push(tag)
+      // Missing and hidden names take the same path: a hidden tag is never told apart here.
+      else if (options.create) found.push(ref)
+      else issues.push(issue(['tags', ref.index], 'unknown_tag'))
     }
     if (issues.length > 0) throw invalid(issues)
-    if (found.some((item) => 'kind' in item) && !(await options.guard.mayCreate()))
-      throw new TagsError('tags_forbidden', { message: 'Not allowed to create tags.' })
-    const out: TagView[] = []
+    const typeText = type ?? ''
     for (const item of found)
-      out.push(
-        'kind' in item && item.kind === 'name'
-          ? await this.#findOrInsert(item, type ?? '')
-          : (item as TagView),
+      if (
+        isNameRef(item) &&
+        !(await options.guard.mayCreate(draftOf(item.name, item.slug, typeText)))
       )
+        throw forbidden()
+    const out: TagView[] = []
+    for (const item of found) {
+      if (!isNameRef(item)) {
+        out.push(item)
+        continue
+      }
+      // A hidden tag with this slug, or a new tag (or a concurrent writer's) the caller can't view:
+      // the same issue either way, and the surrounding transaction drops anything created.
+      const tag = bySlug.has(item.slug) ? undefined : await this.#findOrInsert(item, typeText)
+      if (tag === undefined || !(await options.guard.visible(tag)))
+        throw invalid([issue(['tags', item.index], 'unknown_tag')])
+      out.push(tag)
+    }
     return out
   }
 
@@ -510,7 +614,7 @@ export class TagService {
     type: string | undefined,
     guard: TagGuard,
   ): Promise<TagView[]> {
-    const tags = (await row.tags().orderBy('sort_order', 'asc').orderBy('id', 'asc').get()).map(
+    const tags = (await row.tagLinks().orderBy('sort_order', 'asc').orderBy('id', 'asc').get()).map(
       viewOf,
     )
     return visibleOnly(tags.filter(ofType(type)), guard)
@@ -558,11 +662,11 @@ export class TagService {
 
   async #link(row: TaggableRow, ids: readonly number[]): Promise<void> {
     try {
-      await this.#tag.transaction(() => row.tags().attach(ids))
+      await this.#tag.transaction(() => row.tagLinks().attach(ids))
     } catch (error) {
       if (!isUniqueViolation(error)) throw error
       // Another writer linked some of them first: fine when every link now exists.
-      const linked = new Set((await row.tags().get()).map((tag) => Number(tag['id'])))
+      const linked = new Set((await row.tagLinks().get()).map((tag) => Number(tag['id'])))
       if (!ids.every((id) => linked.has(id))) throw error
     }
   }
@@ -599,7 +703,7 @@ async function visibleOnly(tags: readonly TagView[], guard: TagGuard): Promise<T
 function keyOf(key: string | number): string | number | undefined {
   if (typeof key === 'number') return Number.isSafeInteger(key) && key > 0 ? key : undefined
   if (!RECORD_KEY.test(key)) return undefined
-  return /^[1-9][0-9]{0,15}$/.test(key) ? Number(key) : key.toLowerCase()
+  return /^[1-9][0-9]{0,14}$/.test(key) ? Number(key) : key.toLowerCase()
 }
 
 function recordKey(record: RecordRef): { readonly table: string; readonly id: string | number } {
@@ -612,6 +716,32 @@ function recordKey(record: RecordRef): { readonly table: string; readonly id: st
       message: 'Pass a saved model instance of a taggable table, or { table, id }.',
     })
   return { table: name, id }
+}
+
+type NameRef = Extract<TagRef, { kind: 'name' }>
+
+function isNameRef(item: TagView | NameRef): item is NameRef {
+  return 'kind' in item
+}
+
+function draftOf(name: string, slug: string, type: string): TagDraft {
+  return Object.freeze({ type: type === '' ? null : type, name, slug })
+}
+
+function forbidden(): TagsError {
+  return new TagsError('tags_forbidden', { message: 'Not allowed to create this tag.' })
+}
+
+function cursorOf(text: string): { readonly order: number; readonly id: number } {
+  const match = CURSOR.exec(text)
+  if (match === null) throw invalid([issue(['cursor'], 'invalid_cursor')])
+  return { order: Number(match[1]), id: Number(match[2]) }
+}
+
+function cursorText(
+  at: { readonly order: number; readonly id: number } | undefined,
+): string | null {
+  return at === undefined ? null : `${at.order}.${at.id}`
 }
 
 function filterType(type: string | null): string {

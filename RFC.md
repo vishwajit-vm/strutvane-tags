@@ -1,7 +1,7 @@
 # RFC (draft): `@strutvane/tags` 0.1, tenant-scoped typed tags on any model
 
 - **Status:** Draft, written with the 0.1 implementation (branch `feat/tags-0.1`). The coordinator ports it to the hub as the next free RFC number.
-- **Created:** 2026-12-13
+- **Created:** 2026-12-13 (revised the same day after the security review: slugs are always derived, the list pages over visible tags only, `create` sees the would-be tag, hidden names answer like missing ones, app model classes can be registered, framework tables are refused, §6 lists the residual risks)
 - **Affects:** new add-on `@strutvane/tags` only. No framework change; the framework gaps it found are listed in §9.
 - **Blueprint:** hub package checklist item 21 ("tenant-scoped typed tags on any model"), `docs/research/2026-11-14-package-catalogue-v2.md` §21 (and F5, F6, F12, U4), `docs/18-v2-blueprint.md`.
 - **Related:** ADR-0007 (tenancy and RLS), ADR-0008 (policy semantics), RFC-0003 (problem codes), RFC-0009 (relations, pure pivots, `belongsToMany`), integration map §2–6.
@@ -97,7 +97,9 @@ Why not ASCII-only, like the framework's `slugify` (which also turns `Работ
 
 **Names** are stored as typed but normalised: NFC, trimmed, inner whitespace collapsed, 1–100 code points, and **refused** if they contain control, format (except ZWNJ/ZWJ, which Indic, Persian and emoji text needs), private-use, unassigned or lone-surrogate code points: names are shown to other people, and bidi controls reorder what they read (Trojan Source). A name whose slug would be empty (`👩‍💻`) is refused (`no_letters`).
 
-**Explicit slugs** (`POST { name, slug }`) must already be in normal form (`slugFor(slug) === slug`), so `Release-Notes` and `release-notes` can never both be stored. Renaming a tag re-derives its slug from the new name unless a slug is given.
+**Slugs are never sent, always derived** from the name (on create, and again on every rename). A client-chosen slug would let a tag *named* "Approved" carry the slug `rejected`, so attaching by the name "Rejected" would link the tag everyone reads as "Approved", and it would skip every rule above for the name. A `slug` key in a body is `unknown_key`.
+
+**Also residual:** same-script lookalikes are not folded (`pɑypɑl` with a Latin alpha, `paıd` with a dotless ı, `payłal`). Folding them needs a UTS #39 skeleton table; a skeleton check against existing slugs of the type is a follow-up (§10). Like whole-script lookalikes, they stay inside the creator's tenant and grant nothing.
 
 **Collisions** are never resolved by numbering (unlike the framework's `-2` slugs): the same slug in the same type *is* the same tag. Creating it again is `409 tags_duplicate`; attaching by name reuses it; two requests racing to create it settle on the unique index (the loser re-reads the winner's tag).
 
@@ -107,10 +109,11 @@ Why not ASCII-only, like the framework's `slugify` (which also turns `Работ
 
 | Method | |
 |---|---|
-| `create({ name, type?, slug?, order? })` | normalised, `tags_duplicate` on a taken slug |
+| `create({ name, type?, order? })` | normalised, slug derived, `tags_duplicate` on a taken slug |
 | `find(refs, { type? })`, `findOrCreate(names, { type? })` | by id, or by name/slug within a type |
-| `update(id, { name?, slug?, order? })`, `delete(id)` | delete cascades to every link |
-| `list({ type?, search?, page?, limit? })` | ordered by `sort_order`, then `id` |
+| `update(id, { name?, order? })`, `delete(id)` | a rename re-derives the slug; delete cascades to every link |
+| `list({ type?, search?, cursor?, limit? })` | ordered by `sort_order`, then `id`; keyset cursor |
+| `register(Post)` | use the app's own model class for a table (its global scopes and connection), in a provider's `boot()` |
 | `of(record, { type? })` | a record's tags |
 | `attach(record, refs, { type? })` | ids or names (missing names are created); idempotent |
 | `detach(record, refs?, { type? })` | without refs: all (of the type) |
@@ -136,10 +139,10 @@ Routes are added with `app.addRoutes(…, { prefix: '/api/_tags', group: 'api' }
 
 | Route | Needs |
 |---|---|
-| `GET /api/_tags?type=&q=&page=&limit=` | signed in (401); `viewAny` on `Tag` (403); each listed tag also passes `view` |
-| `POST /api/_tags` `{ name, type?, slug?, order? }` | `create` on `Tag` (403) |
+| `GET /api/_tags?type=&q=&cursor=&limit=` | signed in (401); `viewAny` on `Tag` (403); each listed tag also passes `view` |
+| `POST /api/_tags` `{ name, type?, order? }` | `create` on `Tag` for the would-be tag `{ type, name, slug }` (403) |
 | `GET /api/_tags/{tag}` | `view` on that tag, else the same 404 as a missing one |
-| `PATCH /api/_tags/{tag}` `{ name?, slug?, order? }` | `view` (404) and `update` (403) on that tag |
+| `PATCH /api/_tags/{tag}` `{ name?, order? }` | `view` (404) and `update` (403) on that tag |
 | `DELETE /api/_tags/{tag}` | `view` (404) and `delete` (403); removes it from every record |
 | `GET /api/_tags/{table}/{id}?type=` | `view` on the record under its model's policy, else 404; tags the reader may not `view` are left out |
 | `PUT /api/_tags/{table}/{id}` `{ tags, type? }` | record `view` (404) and **`update`** (403); every existing tag `view` (else `unknown_tag`, the same as a missing tag); a new name `create` on `Tag` (403) |
@@ -147,18 +150,28 @@ Routes are added with `app.addRoutes(…, { prefix: '/api/_tags', group: 'api' }
 
 - **Policies:** the tag target is `{ name: 'Tag' }` (`app/policies/tag.policy.ts`, written by the installer, denying everything until edited, or `registry.register({ name: 'Tag' }, policy)`); a record's model name is `models.<table>.model`, default the singular PascalCase of the table (`Post`). Only a literal `true` allows; a policy that throws denies.
 - **Same 404, no enumeration:** an unlisted table, a malformed id, a missing record, a trashed record, another tenant's record and a record the caller may not `view` all answer `404 tags_not_found`; so do a missing tag, another tenant's tag and a tag the caller may not `view`. In a body, an unknown, foreign or invisible tag id is the same `422` issue `unknown_tag`.
+- **The list pages over visible tags only.** The `view` check runs before paging: the list walks tags in `(order, id)` order, keeps those the reader may view, and its `next_cursor` (`<order>.<id>` of the last tag shown, `null` when no further visible tag exists) is computed from visible tags only, so a page, its size and its cursor are the same whether hidden tags exist or not. One request reads at most 2,000 rows (`MAX_SCAN`); past that, the page ends early with a cursor to continue from.
+- **Hidden names answer like missing ones.** Attaching by a name whose tag the caller may not view takes the missing-name path: without `create` it is the same `403`; with `create`, a tag the caller could not view (new or existing) is the issue `unknown_tag` and nothing is kept. `POST` answers a slug held by a hidden tag like creating a tag the caller could not view (`403`).
+- **`create` sees the would-be tag** (`{ type, name, slug }`), so an app can say who creates which type; a tag its creator could not view is refused and not kept.
 - **Hidden tags are never touched:** `PUT` (sync) and `detach` only change links to tags the caller may `view`; links to other tags stay as they are. Otherwise a sync from someone who can't see a tag would silently remove it.
 - **Mass assignment:** bodies are checked against an exact key list (an unknown key, including `__proto__`, `constructor`, `tenant_id`, `id`, `slug` on attach, is a 422 issue `unknown_key`); inserts are built from the validated fields only, the tenant comes from the request.
 - **Tenancy:** both tables have the tenant column in tenancy apps: the ORM's scope applies to every read and write, PostgreSQL enables the ADR-0007 RLS policies (RESTRICTIVE, `FORCE`), and composite foreign keys refuse cross-tenant links. A request without a tenant gets `403 tags_tenant_required`.
-- **Strict parsing:** unknown query parameters, repeated ones, `limit` outside 1–100, `page` outside 1–1,000, malformed types, ids and searches are `400 tags_invalid_query`; values reach SQL only as bound parameters through the ORM.
+- **Records are loaded through the app's model class once registered** (`app.make(TagServiceToken).register(Post)` in a provider's `boot()`), so its global scopes and connection apply. Without it, a plain model over the table is used (gap 8): the record policy's `view` and `update` must then enforce everything themselves, since a global scope of the app's class is not applied.
+- **Framework and identity tables** (`users`, `sessions`, `teams`, `team_*`…) can't be listed under `models`: their packages own them, and in a tenancy app they are usually global.
+- **Without a team** (tenancy on, no current tenant), every route answers `403 tags_tenant_required` before anything else, so taggable tables are not told apart.
+- **Strict parsing:** unknown query parameters, repeated ones, `limit` outside 1–100, malformed cursors, types, ids and searches are `400 tags_invalid_query`; values reach SQL only as bound parameters through the ORM.
 - **Bounds:** ≤ 50 refs per request, ≤ `maxTagsPerRecord` tags per record (`too_many_tags`; a soft limit under concurrent writes), names ≤ 100 code points, the framework's body limit.
+- **Residual risks (documented, not fixed in 0.1):**
+  - Whoever may `create` tags of a type learns which slugs of that type are taken, even by tags `view` hides from them (`409` on `POST` for a visible holder, an issue on attach): one slug namespace per type can't hide that. Keep `view` and `create` consistent per type; give hidden tags their own type.
+  - A rename into a slug that a hidden tag holds answers `409` (it needs `update` on a visible tag).
+  - The per-record cap counts every link, hidden ones included, so a user who can change a record can work out how many hidden tags it carries; and under concurrent writes the cap is soft (no row lock in the ORM).
 - **Problems** are RFC 9457 with lowercase `snake_case` codes from one catalog (`src/errors.ts`); `422 tags_validation_failed` carries every issue (`path`, `field`, `code`, `message`); messages never echo input.
 
 ## 7. The pivot generator
 
 `node strut tags:pivot <table> [--pivot=<name>]` (inside the app, so the schema snapshot is loaded):
 
-- refuses a table that isn't in the schema (`node strut migrate` first), `tags` itself, an internal table (`users`, `sessions`, queue tables…: their own packages own them), and a table without an `id` key of kind `id` or `uuid`;
+- refuses a table that isn't in the schema (`node strut migrate` first), `tags` itself, a framework or identity table (`users`, `sessions`, queue tables, `team_*`…: their own packages own them; the config refuses them too), and a table without an `id` key of kind `id` or `uuid`;
 - writes `database/migrations/<now>_create_<pivot>_table.ts` with the parent's key type and, in a tenancy app, the tenant column; it never overwrites, and does nothing when a `create_<pivot>_table` migration already exists (idempotent);
 - prints the two lines to add: the table under `models` in `config/tags.ts`, and the relation for the query helpers.
 
@@ -183,12 +196,14 @@ No `.env` keys: nothing here is environment-specific. Idempotent and order-indep
 | 5 | `relationSingular` (the `belongsToMany` default naming) is internal | copied in `src/names.ts` | export it from `/database` |
 | 6 | `attach`/`detach`/`sync` emit no domain events | activity-log can't record tag changes | `<model>.pivotAttached/Detached` events after commit |
 | 7 | The ORM's `slugify` is ASCII-only and numbers collisions | tags have their own Unicode slug rules (§4) | a shared, confusable-aware `slugify` in `/core` |
-| 8 | No table → model class registry | the record is loaded through a generic class over its table; a policy calling methods of the app's own class fails closed (404); a model on another connection isn't supported for tags in 0.1 | a model registry by table (shared with activity-log gap 6) |
+| 8 | No table → model class registry | unless the app registers its class (`register(Post)`), the record is loaded through a generic class over its table: the class's global scopes and `connection` don't apply, and a policy calling its methods fails closed (404) | a model registry by table (shared with activity-log gap 6) |
 | 9 | Two `TenantRequiredError` classes (package root vs ORM) | matched by name and code | export the ORM's from `/database` (activity-log gap 8) |
+| 10 | `isInternalTable` is not exported | the framework's list is copied (`src/names.ts`) | export it from `/schema` |
+| 11 | No row lock (`lockForUpdate`) in the query builder | the per-record cap is soft under concurrency | `Builder.lockForUpdate()` |
 
 ## 10. Later
 
-UI widgets (U4); a `taggables` mode once morph relations exist (the service and API keep their shape: only the storage changes); translatable names; tag merging; per-type policies sugar; counts per tag; domain events once gap 6 is closed.
+UI widgets (U4); a UTS #39 skeleton check so a new slug can't look like an existing one of its type; a `taggables` mode once morph relations exist (the service and API keep their shape: only the storage changes); translatable names; tag merging; per-type policies sugar; counts per tag; domain events once gap 6 is closed.
 
 ## 11. Threat model
 
@@ -198,12 +213,15 @@ UI widgets (U4); a `taggables` mode once morph relations exist (the service and 
 | **Cross-tenant attach** (tenant A links its record to B's tag id, or B's record) | the record and every tag are loaded in the caller's tenant (404 / `unknown_tag`); the ORM's attach re-checks visibility in the transaction; composite `(tenant, key)` foreign keys refuse the row in the database even from raw SQL | `test/http.test.ts`, `test/service.test.ts`, `test/rls.test.ts` |
 | **Tagging a record the actor can't change** | record `view` (else 404) and `update` (else 403) under the record's own policy; deny without a policy | `test/http.test.ts` ("record tags") |
 | **Seeing or removing tags the actor may not see** | per-tag `view` on reads; sync/detach only touch visible tags | `test/http.test.ts` |
-| **Slug injection / collisions** (SQL in names, `../`, `Release-Notes` vs `release-notes`, two spellings of one slug) | bound parameters only; slugs are derived or must be in normal form; the unique `(tenant, type, slug)` index; races settle on it | `test/slug.test.ts` (fuzzed), `test/service.test.ts` |
+| **Slug injection / collisions** (SQL in names, `../`, `Release-Notes` vs `release-notes`, two spellings of one slug) | bound parameters only; slugs are always derived from the name, never sent; the unique `(tenant, type, slug)` index; races settle on it | `test/slug.test.ts` (fuzzed), `test/service.test.ts`, `test/http.test.ts` |
 | **Unicode confusables** (`pаypal`, full-width, zero-width, bidi controls, combining-mark stacks) | §4: NFKC, case and Latin-accent folding, invisible characters removed or refused, one script per slug | `test/slug.test.ts`, `test/http.test.ts` |
 | **Mass assignment** (`tenant_id`, `id`, extra keys) | exact key lists per body; inserts from validated fields only | `test/http.test.ts` ("attack-style") |
-| **Prototype pollution** (`__proto__`, `constructor` keys) | the framework's safe JSON parser; unknown keys refused before any use; outputs built fresh | `test/http.test.ts`, `test/body.test.ts` |
-| **Oversized input** (huge names, thousands of refs, deep JSON) | names ≤ 100 code points, slugs ≤ 150, ≤ 50 refs, ≤ `maxTagsPerRecord`, the framework's body limit | `test/body.test.ts`, `test/http.test.ts` |
+| **Prototype pollution** (`__proto__`, `constructor` keys) | the framework's safe JSON parser; unknown keys refused before any use; outputs built fresh | `test/http.test.ts`, `test/units.test.ts` (fuzzed) |
+| **Oversized input** (huge names, thousands of refs, deep JSON) | names ≤ 100 code points, slugs ≤ 150, ≤ 50 refs, ≤ `maxTagsPerRecord`, the framework's body limit | `test/http.test.ts` |
 | **Enumeration** (which tables are taggable, which ids exist) | same 404 for unlisted table, missing, foreign and hidden; same `unknown_tag` issue | `test/http.test.ts` |
-| **Policy errors** | a policy that throws denies; a non-`true` answer denies | `test/policy.test.ts` |
+| **Policy errors** | a policy that throws denies; a non-`true` answer denies | `test/units.test.ts` ("policy checks") |
+| **Learning about hidden tags** (list pages and cursors, names on attach, creates in a hidden type) | §6: paging over visible tags, hidden names on the missing-name path, creates of invisible tags refused and rolled back | `test/visibility.test.ts` |
+| **App rules outside the policy** (global scopes) | `register(Post)` | `test/visibility.test.ts` |
+| **Framework tables tagged** | refused in the config and by `tags:pivot` | `test/visibility.test.ts`, `test/provider.test.ts` |
 | **Second write path** (the generated CRUD API writing `tags` or a pivot with unnormalised slugs) | both tables `{ internal: true }`: never routed, never in the manifest | `test/installer.test.ts` |
 | **Deleting a tag removes it from records the actor can't update** | by design: `delete` on `Tag` is a strong permission, documented in the policy stub | — |

@@ -16,7 +16,7 @@ import type { AnyCommand } from '@strutvane/framework/console'
 import { defineCommand } from '@strutvane/framework/console'
 import { TagsError } from './errors.ts'
 import { pivotMigrationSource } from './install/stubs.ts'
-import { pivotFor, TABLE_NAME, TAGS_TABLE } from './names.ts'
+import { isInternalTable, pivotFor, TABLE_NAME, TAGS_TABLE } from './names.ts'
 import { type ColumnFacts, rowModel, tagModel } from './orm.ts'
 import type { TagsSettings } from './settings.ts'
 
@@ -55,6 +55,8 @@ export function pivotCommand(options: PivotCommandOptions): AnyCommand {
       const table = ctx.args.table
       if (typeof table !== 'string' || !TABLE_NAME.test(table) || table === TAGS_TABLE)
         throw usage('<table> must be a table name other than tags (lowercase, digits, _)')
+      if (isInternalTable(table))
+        throw usage(`${table} is a framework or identity table; its own package owns it.`)
       const configured = Object.hasOwn(options.settings().models, table)
         ? options.settings().models[table]
         : undefined

@@ -139,6 +139,7 @@ describe('tags:pivot', () => {
     expect(await failure(command.run('invoices'))).toContain(
       'The table invoices is not in the schema',
     )
+    expect(await failure(command.run('users'))).toContain('users is a framework or identity table')
     const bare = await tagsApp({ settings: { models: {} }, tables: false })
     expect(await failure(pivotOf(bare).run('posts'))).toContain(
       'The tags table is not in the schema',

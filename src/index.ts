@@ -49,6 +49,8 @@ export {
   type TagRef,
 } from './input.ts'
 export {
+  INTERNAL_TABLES,
+  isInternalTable,
   MODEL_NAME,
   modelNameFor,
   pivotFor,
@@ -59,6 +61,7 @@ export {
   TYPE_NAME,
   tableSingular,
 } from './names.ts'
+export type { ModelClassLike, TaggableRow } from './orm.ts'
 export { mayRecord, mayTag, policyGuard, TAG_TARGET, type TagAbility } from './policy.ts'
 export {
   type TagConstraint,
@@ -73,10 +76,11 @@ export {
   type LinkOptions,
   type LinkResult,
   type ListOptions,
-  MAX_PAGE,
   MAX_PAGE_SIZE,
+  MAX_SCAN,
   OPEN_GUARD,
   type RecordRef,
+  type TagDraft,
   type TagGuard,
   type TagPage,
   TagService,

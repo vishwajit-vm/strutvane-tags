@@ -62,9 +62,13 @@ export const POLICY_SOURCE: string = `// Who may see and manage tags (@strutvane
 //
 //   viewAny  GET /api/_tags (the team's tag list)
 //   view     one tag; a tag you may not view can't be seen on a record or attached to one
-//   create   POST /api/_tags, and attaching a tag by a name that doesn't exist yet
-//   update   PATCH /api/_tags/<id> (rename, reorder)
+//   create   POST /api/_tags, and attaching a tag by a name that doesn't exist yet; it sees the
+//            would-be tag ({ type, name, slug }), so you can limit who creates which type
+//   update   PATCH /api/_tags/<id> (rename, reorder): a rename shows on every record using it
 //   delete   DELETE /api/_tags/<id> (removes it from every record)
+//
+// Keep view and create consistent per type: someone who may create tags of a type learns which
+// names of that type are taken, even ones view hides from them. Give hidden tags their own type.
 //
 // Changing a record's tags (PUT /api/_tags/<table>/<id>, …/attach, …/detach) also needs update on
 // that record under its model's own policy.
@@ -72,6 +76,12 @@ import type { AuthUser } from '@strutvane/framework'
 
 interface TagRow {
   readonly id: number
+  readonly type: string | null
+  readonly name: string
+  readonly slug: string
+}
+
+interface TagDraft {
   readonly type: string | null
   readonly name: string
   readonly slug: string
@@ -91,10 +101,11 @@ export default class TagPolicy {
     return false
   }
 
-  create(user: AuthUser | null): boolean {
-    // For example: return user !== null && user.roles.includes('editor')
+  create(user: AuthUser | null, tag: TagDraft): boolean {
+    // For example: return user !== null && user.roles.includes('editor') && tag.type !== 'priority'
     // With teams, check the role the user holds in the current team.
     void user
+    void tag
     return false
   }
 

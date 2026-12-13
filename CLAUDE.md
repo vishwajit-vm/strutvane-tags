@@ -37,7 +37,9 @@ Tenant-scoped, typed tags on any model for Strutvane apps (spatie/laravel-tags):
 - `type` is `''` for untyped tags in the database (NULLs are never unique); the API shows `null`.
 - The ORM refuses `whereRaw` over tenant tables: query helpers go through `whereHas` on the app's own relation.
 - Creates and links run in their own savepoints so a unique violation never aborts an outer PostgreSQL transaction.
-- A hidden tag (policy `view` false) is reported exactly like a missing one, and sync/detach never touch it.
+- A hidden tag (policy `view` false) is reported exactly like a missing one, and sync/detach never touch it; the list filters before paging (keyset cursor), never after.
+- Slugs are always derived from names; a `slug` key is refused.
+- The ORM relation the service builds is `tagLinks()` (never `tags()`, which an app model may declare itself); `register(Post)` extends the app class so its global scopes apply.
 
 ## Commands
 

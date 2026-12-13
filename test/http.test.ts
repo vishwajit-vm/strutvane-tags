@@ -90,7 +90,7 @@ describe('tags API: authorization', () => {
     expect(list.headers.get('cache-control')).toBe('no-store')
     const body = (await list.json()) as Record<string, unknown>
     expect(data(body).map((t) => t.slug)).toEqual(['security'])
-    expect(body['meta']).toEqual({ page: 1, limit: 25, has_more: false })
+    expect(body['meta']).toEqual({ limit: 25, next_cursor: null })
     expect(data((await fx.json('GET', '/api/_tags', { actor: ADMIN })).body)).toHaveLength(2)
     expect(
       data((await fx.json('GET', '/api/_tags?type=topic&q=SEC', { actor: OWNER })).body),
@@ -101,8 +101,9 @@ describe('tags API: authorization', () => {
       'type=a&type=b',
       'limit=0',
       'limit=101',
-      'page=1001',
-      'page=-1',
+      'page=2',
+      'cursor=-1',
+      'cursor=1.0',
       'type=Bad',
       'q=!!',
       `q=${'a'.repeat(101)}`,
@@ -403,11 +404,12 @@ describe('tags API: attack-style', () => {
       const got = status === 422 ? issues(res.body).join(',') : String(res.body['code'])
       expect([name, res.status, got]).toEqual([name, status, expected])
     }
+    // Slugs are never sent: a name and its slug can't disagree.
     const slug = await fx.json('POST', '/api/_tags', {
       actor: EDITOR,
-      body: { name: 'Other', slug: 'Pay-Pal' },
+      body: { name: 'Approved', slug: 'rejected' },
     })
-    expect(issues(slug.body)).toEqual(['slug=not_normalized'])
+    expect(issues(slug.body)).toEqual(['slug=unknown_key'])
     const sql = await fx.json('POST', '/api/_tags', {
       actor: EDITOR,
       body: { name: "x'); DROP TABLE tags; --" },

@@ -138,9 +138,9 @@ describe('input checks', () => {
       type: 'topic',
       order: 2,
     })
-    expect(checkCreate({ name: 'X', slug: 'custom-slug', type: null }, settings)).toEqual({
+    expect(checkCreate({ name: 'X', type: null }, settings)).toEqual({
       name: 'X',
-      slug: 'custom-slug',
+      slug: 'x',
       type: '',
       order: 0,
     })
@@ -150,11 +150,10 @@ describe('input checks', () => {
     expect(
       problems(() => checkCreate({ name: 5, type: 'A', order: 1.5, slug: 7, extra: 1 }, settings)),
     ).toBe(
-      'extra=unknown_key,name=invalid_type,type=invalid_name,order=out_of_range,slug=invalid_type',
+      'slug=unknown_key,extra=unknown_key,name=invalid_type,type=invalid_name,order=out_of_range',
     )
-    expect(problems(() => checkCreate({ name: 'x', slug: 'x'.repeat(1000) }, settings))).toBe(
-      'slug=too_long',
-    )
+    // A key that isn't identifier-like is reported without its text.
+    expect(problems(() => checkCreate({ name: 'x', 'a"<b>': 1 }, settings))).toBe('=unknown_key')
     expect(problems(() => checkCreate({ name: 'x', order: 1_000_001 }, settings))).toBe(
       'order=out_of_range',
     )
@@ -170,10 +169,11 @@ describe('input checks', () => {
       name: 'New name',
       slug: 'new-name',
     })
-    expect(checkUpdate({ name: 'New name', slug: 'kept' }, settings)).toEqual({
-      name: 'New name',
-      slug: 'kept',
-    })
+    expect(problems(() => checkUpdate({ name: 'New name', slug: 'kept' }, settings))).toBe(
+      'slug=unknown_key',
+    )
+    // Every name rule applies on a rename too.
+    expect(problems(() => checkUpdate({ name: 'pаypal' }, settings))).toBe('name=mixed_scripts')
     expect(checkUpdate({ order: 0 }, settings)).toEqual({ order: 0 })
     expect(problems(() => checkUpdate({}, settings))).toBe('=nothing_to_change')
     expect(problems(() => checkUpdate({ type: 'x' }, settings))).toBe('type=unknown_key')
@@ -229,15 +229,17 @@ describe('query parsers', () => {
     expect(parseListQuery(p(''))).toEqual({
       type: undefined,
       search: undefined,
-      page: 1,
+      cursor: undefined,
       limit: 25,
     })
-    expect(parseListQuery(p('type=&q=se&page=2&limit=100'))).toEqual({
+    expect(parseListQuery(p('type=&q=se&cursor=0.12&limit=100'))).toEqual({
       type: null,
       search: 'se',
-      page: 2,
+      cursor: '0.12',
       limit: 100,
     })
+    for (const cursor of ['1', '0.0', 'a.1', '0.1234567890123456', '12345678.1'])
+      expect(problems(() => parseListQuery(p(`cursor=${cursor}`)))).toContain('cursor must be')
     expect(parseRecordQuery(p('type='))).toBe('')
     expect(parseRecordQuery(p('type=topic'))).toBe('topic')
     expect(parseRecordQuery(p(''))).toBeUndefined()
@@ -250,7 +252,7 @@ describe('query parsers', () => {
       fc.property(
         fc.array(
           fc.tuple(
-            fc.constantFrom('type', 'q', 'page', 'limit', 'x'),
+            fc.constantFrom('type', 'q', 'cursor', 'limit', 'x'),
             fc.string({ maxLength: 20 }),
           ),
           {
@@ -346,8 +348,8 @@ describe('policy checks', () => {
     )
     expect(await guard.visible(tag)).toBe(true)
     expect(await guard.visible(tag)).toBe(true)
-    expect(await guard.mayCreate()).toBe(false)
-    expect(await guard.mayCreate()).toBe(false)
+    expect(await guard.mayCreate({ type: null, name: 'n', slug: 'n' })).toBe(false)
+    expect(await guard.mayCreate({ type: null, name: 'N', slug: 'n' })).toBe(false)
     expect(asked).toBe(2)
   })
 })

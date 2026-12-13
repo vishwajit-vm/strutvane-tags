@@ -13,14 +13,10 @@ import type { ValidationIssue } from '@strutvane/framework/contracts'
 import { invalid, issue } from './errors.ts'
 import { TYPE_NAME } from './names.ts'
 import type { TagsSettings } from './settings.ts'
-import {
-  checkSlug,
-  MAX_NAME_LENGTH,
-  MAX_SLUG_LENGTH,
-  normalizeName,
-  type SlugIssue,
-  slugFor,
-} from './slug.ts'
+import { MAX_NAME_LENGTH, MAX_SLUG_LENGTH, normalizeName, type SlugIssue, slugFor } from './slug.ts'
+
+/** A body key that may be named back in an issue (anything else is reported without its text). */
+const SAFE_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
 
 /** The most tag references one call accepts. */
 export const MAX_REFS = 50
@@ -78,7 +74,8 @@ export interface RefsBody {
 }
 
 /**
- * Check a new tag (`{ name, type?, slug?, order? }`).
+ * Check a new tag (`{ name, type?, order? }`). The slug is always derived from the name (RFC §4),
+ * never sent: a name and its slug can then never disagree, and every name passes every rule.
  *
  * @throws TagsError `tags_validation_failed` with every issue
  * @example
@@ -86,20 +83,18 @@ export interface RefsBody {
  */
 export function checkCreate(raw: unknown, settings: TagsSettings): TagFields {
   const issues: ValidationIssue[] = []
-  const body = objectOf(raw, ['name', 'type', 'slug', 'order'], issues)
+  const body = objectOf(raw, ['name', 'type', 'order'], issues)
   const name = body === undefined ? undefined : nameOf(body['name'], ['name'], issues, true)
   const type = body === undefined ? '' : (typeOf(body['type'], ['type'], settings, issues) ?? '')
   const order = body === undefined ? 0 : (orderOf(body['order'], ['order'], issues) ?? 0)
-  let slug: string | undefined
-  if (body !== undefined && body['slug'] !== undefined)
-    slug = slugOf(body['slug'], ['slug'], settings, issues)
-  else if (name !== undefined) slug = derived(name, ['name'], settings, issues)
+  const slug = name === undefined ? undefined : derived(name, ['name'], settings, issues)
   if (issues.length > 0 || name === undefined || slug === undefined) throw invalid(issues)
   return { name, slug, type, order }
 }
 
 /**
- * Check a change to a tag (`{ name?, slug?, order? }`, at least one). The type can't change.
+ * Check a change to a tag (`{ name?, order? }`, at least one). A new name gets its slug derived
+ * again; the type can't change.
  *
  * @throws TagsError `tags_validation_failed` with every issue
  * @example
@@ -107,13 +102,11 @@ export function checkCreate(raw: unknown, settings: TagsSettings): TagFields {
  */
 export function checkUpdate(raw: unknown, settings: TagsSettings): TagChange {
   const issues: ValidationIssue[] = []
-  const body = objectOf(raw, ['name', 'slug', 'order'], issues)
+  const body = objectOf(raw, ['name', 'order'], issues)
   if (body === undefined) throw invalid(issues)
   const name = body['name'] === undefined ? undefined : nameOf(body['name'], ['name'], issues, true)
   const order = orderOf(body['order'], ['order'], issues)
-  let slug: string | undefined
-  if (body['slug'] !== undefined) slug = slugOf(body['slug'], ['slug'], settings, issues)
-  else if (name !== undefined) slug = derived(name, ['name'], settings, issues)
+  const slug = name === undefined ? undefined : derived(name, ['name'], settings, issues)
   if (issues.length > 0) throw invalid(issues)
   if (Object.keys(body).length === 0) throw invalid([issue([], 'nothing_to_change')])
   return {
@@ -234,7 +227,8 @@ function objectOf(
   const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>
   for (const key of Object.keys(raw)) {
     if (!allowed.includes(key)) {
-      issues.push(issue([key.slice(0, 64)], 'unknown_key'))
+      // Only an identifier-like key is named back; anything else is reported without its text.
+      issues.push(issue(SAFE_KEY.test(key) ? [key] : [], 'unknown_key'))
       continue
     }
     out[key] = (raw as Readonly<Record<string, unknown>>)[key]
@@ -278,28 +272,6 @@ function derived(
   const slug = slugFor(name, settings.scripts ?? undefined)
   if (!slug.ok) {
     issues.push(slugIssue(path, slug.issue, 'name'))
-    return undefined
-  }
-  return slug.value
-}
-
-function slugOf(
-  raw: unknown,
-  path: readonly (string | number)[],
-  settings: TagsSettings,
-  issues: ValidationIssue[],
-): string | undefined {
-  if (typeof raw !== 'string') {
-    issues.push(issue(path, 'invalid_type', {}, 'slug'))
-    return undefined
-  }
-  if (raw.length > MAX_SLUG_LENGTH * 4) {
-    issues.push(issue(path, 'too_long', { max: MAX_SLUG_LENGTH }, 'slug'))
-    return undefined
-  }
-  const slug = checkSlug(raw, settings.scripts ?? undefined)
-  if (!slug.ok) {
-    issues.push(slugIssue(path, slug.issue, 'slug'))
     return undefined
   }
   return slug.value

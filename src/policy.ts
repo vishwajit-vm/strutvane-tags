@@ -11,7 +11,7 @@
  * @module
  */
 import type { AuthUser, PolicyRegistry, PolicyTarget } from '@strutvane/framework'
-import type { TagGuard, TagView } from './service.ts'
+import type { TagDraft, TagGuard, TagView } from './service.ts'
 
 /** The policy target for tags. */
 export const TAG_TARGET: PolicyTarget = Object.freeze({ name: 'Tag' })
@@ -20,7 +20,8 @@ export const TAG_TARGET: PolicyTarget = Object.freeze({ name: 'Tag' })
 export type TagAbility = 'viewAny' | 'view' | 'create' | 'update' | 'delete'
 
 /**
- * May `user` do `ability` (to `tag`, when given)? Errors deny.
+ * May `user` do `ability` (to `tag`, when given: a stored tag, or for `create` the would-be tag)?
+ * Errors deny.
  *
  * @example
  * await mayTag(registry, 'create', ctx.user)
@@ -29,7 +30,7 @@ export async function mayTag(
   registry: PolicyRegistry,
   ability: TagAbility,
   user: AuthUser | null,
-  tag?: TagView,
+  tag?: TagView | TagDraft,
 ): Promise<boolean> {
   try {
     const answer =
@@ -65,14 +66,15 @@ export async function mayRecord(
 
 /**
  * The guard for one request: tags are visible when the `Tag` policy's `view` says so (asked once
- * per tag), and new tags may be created when its `create` does.
+ * per tag), and a new tag may be created when its `create` says so for that tag (asked once per
+ * type and slug).
  *
  * @example
  * const guard = policyGuard(registry, ctx.user)
  */
 export function policyGuard(registry: PolicyRegistry, user: AuthUser | null): TagGuard {
   const seen = new Map<number, Promise<boolean>>()
-  let create: Promise<boolean> | undefined
+  const creates = new Map<string, Promise<boolean>>()
   return {
     visible(tag) {
       let answer = seen.get(tag.id)
@@ -82,9 +84,14 @@ export function policyGuard(registry: PolicyRegistry, user: AuthUser | null): Ta
       }
       return answer
     },
-    mayCreate() {
-      create ??= mayTag(registry, 'create', user)
-      return create
+    mayCreate(draft) {
+      const key = `${draft.type ?? ''}\u0000${draft.slug}`
+      let answer = creates.get(key)
+      if (answer === undefined) {
+        answer = mayTag(registry, 'create', user, draft)
+        creates.set(key, answer)
+      }
+      return answer
     },
   }
 }

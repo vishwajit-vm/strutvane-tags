@@ -30,6 +30,9 @@ export interface MutableRow {
  */
 export interface RowQuery<TRow = ModelRow> {
   where(column: string, value: unknown): RowQuery<TRow>
+  where(column: string, operator: '<' | '>' | '=', value: unknown): RowQuery<TRow>
+  where(group: (query: RowQuery<TRow>) => void): RowQuery<TRow>
+  orWhere(group: (query: RowQuery<TRow>) => void): RowQuery<TRow>
   whereIn(column: string, values: readonly unknown[]): RowQuery<TRow>
   whereStartsWith(column: string, prefix: string): RowQuery<TRow>
   orderBy(column: string, direction: 'asc' | 'desc'): RowQuery<TRow>
@@ -76,10 +79,24 @@ export interface TagLinks {
   get(): Promise<MutableRow[]>
 }
 
-/** A record of a taggable table, with its tag links. */
+/**
+ * A record of a taggable table, with its tag links. The relation method is called `tagLinks`, not
+ * `tags`, so it never collides with an app's own `tags` relation or a `tags` column.
+ */
 export interface TaggableRow {
   readonly [column: string]: unknown
-  tags(): TagLinks
+  tagLinks(): TagLinks
+}
+
+/**
+ * An app's model class, as far as registering it needs (`Post`, a class from `Model('posts')`).
+ *
+ * @example
+ * const model: ModelClassLike = Post
+ */
+export interface ModelClassLike {
+  readonly table: string
+  readonly prototype: object
 }
 
 type ModelConstructor = new () => { belongsToMany(...args: readonly unknown[]): unknown }
@@ -111,7 +128,7 @@ export function tagModel(): RowModel<MutableRow> {
 }
 
 /**
- * A model class over a taggable table whose instances have `tags()`, the framework's own
+ * A model class over a taggable table whose instances have `tagLinks()`, the framework's own
  * `belongsToMany(Tag, pivot, foreignKey, 'tag_id')`. Linking then gets everything the ORM does
  * for pivots: one transaction, typed keys, every tag id checked visible in the current tenant
  * before it is linked, the tenant column filled and scoped on the pivot, already-linked ids
@@ -120,17 +137,19 @@ export function tagModel(): RowModel<MutableRow> {
  * @example
  * const Post = taggableModel('posts', 'post_tag', 'post_id', tagModel())
  * const post = await Post.query().find(1)
- * await post?.tags().attach([3])
+ * await post?.tagLinks().attach([3])
  */
 export function taggableModel(
-  table: string,
+  base: string | ModelClassLike,
   pivot: string,
   foreignKey: string,
   tag: RowModel<MutableRow>,
 ): RowModel<TaggableRow> {
-  const Base = untyped(table)
+  // The app's own class, when registered, is extended: its static options, global scopes and
+  // connection are inherited (the ORM reads them through the class chain).
+  const Base = typeof base === 'string' ? untyped(base) : (base as unknown as ModelConstructor)
   class Taggable extends Base {
-    tags(): unknown {
+    tagLinks(): unknown {
       return this.belongsToMany(tag, pivot, foreignKey, TAG_KEY)
     }
   }

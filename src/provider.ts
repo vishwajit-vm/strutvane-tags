@@ -63,6 +63,7 @@ export class TagsServiceProvider extends ServiceProvider {
           service,
           policies: () => app.make(PolicyRegistryToken),
           logger: app.make(LoggerToken).child({ module: 'tags' }),
+          tenancy: tenancyOn(app),
         })
         return handlers
       }
@@ -129,3 +130,14 @@ export class TagsServiceProvider extends ServiceProvider {
 }
 
 export default TagsServiceProvider
+
+/** Does the app use tenancy (`config/tenancy.ts` saying `enabled: true`)? */
+function tenancyOn(app: Application): boolean {
+  const repository = app.configRepository
+  const tenancy: unknown = repository.has('tenancy') ? repository.get('tenancy') : undefined
+  return (
+    typeof tenancy === 'object' &&
+    tenancy !== null &&
+    (tenancy as { readonly enabled?: unknown }).enabled === true
+  )
+}

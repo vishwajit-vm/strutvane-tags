@@ -1,45 +1,46 @@
 /**
  * The strict query-string parsers. Every parameter has one documented shape, and anything else is
- * a `400 tags_invalid_query`: an unknown parameter, the same parameter twice, a page or limit out
- * of range, a malformed type or search. A typo must never silently widen a query. Values reach
+ * a `400 tags_invalid_query`: an unknown parameter, the same parameter twice, a limit out of
+ * range, a malformed cursor, type or search. A typo must never silently widen a query. Values reach
  * SQL only as bound parameters, through the ORM.
  *
  * @module
  */
 import { TagsError } from '../errors.ts'
 import { TYPE_NAME } from '../names.ts'
-import { DEFAULT_PAGE_SIZE, MAX_PAGE, MAX_PAGE_SIZE } from '../service.ts'
+import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '../service.ts'
 import { slugFor } from '../slug.ts'
 
 /**
  * A parsed list query (`type: null` lists untyped tags, `undefined` every type).
  *
  * @example
- * const query: ListQuery = { type: 'topic', search: 'sec', page: 1, limit: 25 }
+ * const query: ListQuery = { type: 'topic', search: 'sec', cursor: undefined, limit: 25 }
  */
 export interface ListQuery {
   readonly type: string | null | undefined
   readonly search: string | undefined
-  readonly page: number
+  readonly cursor: string | undefined
   readonly limit: number
 }
 
 /**
- * Parse `GET <path>?type=&q=&page=&limit=` (`type=` with no value: untyped tags).
+ * Parse `GET <path>?type=&q=&cursor=&limit=` (`type=` with no value: untyped tags; `cursor` is
+ * the `next_cursor` of the previous page).
  *
  * @throws TagsError `tags_invalid_query`
  * @example
  * parseListQuery(new URLSearchParams('type=topic&q=sec'))
  */
 export function parseListQuery(params: URLSearchParams): ListQuery {
-  const values = single(params, ['type', 'q', 'page', 'limit'])
+  const values = single(params, ['type', 'q', 'cursor', 'limit'])
   const q = values.get('q')
   if (q !== undefined && (q.length > 100 || !slugFor(q).ok))
     bad('q must be the start of a tag name (letters or digits, at most 100 characters)')
   return {
     type: typeParam(values.get('type')),
     search: q,
-    page: whole(values.get('page'), 'page', 1, MAX_PAGE, 1),
+    cursor: cursorParam(values.get('cursor')),
     limit: whole(values.get('limit'), 'limit', 1, MAX_PAGE_SIZE, DEFAULT_PAGE_SIZE),
   }
 }
@@ -65,6 +66,13 @@ export function parseRecordQuery(params: URLSearchParams): string | undefined {
  */
 export function parseNoQuery(params: URLSearchParams): void {
   single(params, [])
+}
+
+function cursorParam(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  if (!/^[0-9]{1,7}\.[1-9][0-9]{0,14}$/.test(value))
+    bad('cursor must be the next_cursor of a previous page')
+  return value
 }
 
 function typeParam(value: string | undefined): string | null | undefined {
