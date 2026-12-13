@@ -263,12 +263,11 @@ function replayFor(tenancy: boolean): Promise<Replay> {
         { table: 'projects', pivot: 'project_tag', foreignKey: 'project_id', keyKind: 'uuid' },
         { table: 'countries', pivot: 'country_tag', foreignKey: 'country_id', keyKind: 'id' },
       ] as const
-      pivots.forEach((spec, index) =>
+      for (const [index, spec] of pivots.entries())
         writeFileSync(
           join(dir, `2026_12_14_00000${index}_create_${spec.pivot}_table.ts`),
           pivotMigrationSource({ ...spec, tenancy }),
-        ),
-      )
+        )
       try {
         return await replayInSandbox(dir)
       } finally {
