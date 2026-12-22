@@ -7,7 +7,7 @@
 | | |
 |---|---|
 | Package | `@strutvane/tags` |
-| Needs | `@strutvane/framework` `^0.4.0` (peer) |
+| Needs | `@strutvane/framework` `^0.5.0` (peer) |
 | License | MIT |
 
 ## What you get

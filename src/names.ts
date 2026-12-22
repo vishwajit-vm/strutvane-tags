@@ -28,7 +28,7 @@ export const TAG_ID: RegExp = /^[1-9][0-9]{0,14}$/
 /**
  * Framework and identity tables that can't be made taggable: their own packages own them, and in a
  * tenancy app most are global (`users`), so a tag route over them would answer for rows of every
- * team. A copy of the framework's internal list (its `isInternalTable` is not exported on 0.4.2,
+ * team. A copy of the framework's internal list (its `isInternalTable` is not exported, still on 0.5.8,
  * RFC §9), plus `team_*` tables.
  */
 export const INTERNAL_TABLES: ReadonlySet<string> = new Set([
@@ -81,7 +81,7 @@ export const TAG_KEY = 'tag_id'
  * The singular of a table name, exactly as the framework's ORM derives it for `belongsToMany`
  * defaults (`posts` → `post`, `categories` → `category`, `addresses` → `address`), so the pivot
  * this package names is the one `belongsToMany(Tag)` finds without arguments. The framework's
- * `relationSingular` is internal on 0.4.2 (RFC §9).
+ * `relationSingular` is internal (still on 0.5.8; RFC §9).
  *
  * @example
  * tableSingular('categories') // 'category'

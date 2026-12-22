@@ -185,7 +185,9 @@ Routes are added with `app.addRoutes(…, { prefix: '/api/_tags', group: 'api' }
 
 No `.env` keys: nothing here is environment-specific. Idempotent and order-independent. Uninstall removes the provider and the config-index entry, and keeps the files and the tables (dropping data is a migration's decision).
 
-## 9. Framework gaps found (0.4.2)
+## 9. Framework gaps found (0.4.2; re-checked against 0.5.8: all still open)
+
+0.5.x adds query aggregates, `belongsToMany` relation descriptors in the manifest (RFC-0011) and a 422 `unique_combination` for a duplicate link on a pure pivot, but none of these closes a gap below: `TenantRequiredError` is still two classes (package root and `/database`), and `relationSingular`, `isInternalTable`, morph relations, `whereDoesntHave` and `lockForUpdate` are still missing or internal. The tag pivots keep their unique index on both keys, so the new duplicate-link check changes nothing here.
 
 | # | Gap | Effect on 0.1 | Proposed seam |
 |---|---|---|---|

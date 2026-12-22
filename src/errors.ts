@@ -213,7 +213,7 @@ export function invalid(issues: readonly ValidationIssue[]): TagsError {
 
 /**
  * Did the ORM refuse a statement because no tenant is active? Checked by name and code: the
- * framework has two `TenantRequiredError` classes on 0.4.2 (RFC §9 gap 9).
+ * framework has two `TenantRequiredError` classes (still on 0.5.8; RFC §9 gap 9).
  *
  * @example
  * if (isTenantRequired(error)) return problem('tags_tenant_required')

@@ -8,7 +8,7 @@ Project memory for Claude Code in this repository. Keep it short, accurate and c
 
 ## What this repo is
 
-Tenant-scoped, typed tags on any model for Strutvane apps (spatie/laravel-tags): one `tags` table (name, slug, optional type, order), one pure pivot per taggable model (`post_tag`), attach/detach/sync from app code, `withAnyTags` / `withAllTags` query helpers, and a policy-checked JSON API under `/api/_tags`. An **add-on**: depends only on `@strutvane/framework` (peer + dev, `^0.4.0`) through its public subpaths, never on another add-on. Design: `RFC.md` (to be ported to the hub).
+Tenant-scoped, typed tags on any model for Strutvane apps (spatie/laravel-tags): one `tags` table (name, slug, optional type, order), one pure pivot per taggable model (`post_tag`), attach/detach/sync from app code, `withAnyTags` / `withAllTags` query helpers, and a policy-checked JSON API under `/api/_tags`. An **add-on**: depends only on `@strutvane/framework` (peer + dev, `^0.5.0`; dev pinned to 0.5.8) through its public subpaths, never on another add-on. Design: `RFC.md` (to be ported to the hub).
 
 ## Status
 
