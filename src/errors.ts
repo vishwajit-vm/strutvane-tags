@@ -61,7 +61,7 @@ export const PROBLEMS: Readonly<Record<TagsErrorCode, TagsProblem>> = Object.fre
   tags_invalid_query: {
     status: 400,
     title: 'Invalid query parameter',
-    hint: 'Use only the documented parameters (type, q, page, limit), each once, with the documented values.',
+    hint: 'Use only the documented parameters (type, q, cursor, limit), each once, with the documented values; cursor is the next_cursor of the previous page.',
   },
   tags_validation_failed: {
     status: 422,
