@@ -54,8 +54,7 @@ export type SlugIssue =
 
 /** The outcome of {@link normalizeName}, {@link slugFor} and {@link checkSlug}. */
 export type SlugResult =
-  | { readonly ok: true; readonly value: string }
-  | { readonly ok: false; readonly issue: SlugIssue }
+  { readonly ok: true; readonly value: string } | { readonly ok: false; readonly issue: SlugIssue }
 
 /**
  * The scripts a slug's letters are sorted into. A letter of a script not listed here counts as
