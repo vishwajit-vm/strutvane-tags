@@ -11,6 +11,7 @@ import {
   isTagsError,
   isTenantRequired,
   isUniqueViolation,
+  PROBLEMS,
   TagsError,
 } from '../src/errors.ts'
 import { parseListQuery, parseNoQuery, parseRecordQuery } from '../src/http/query.ts'
@@ -245,6 +246,15 @@ describe('query parsers', () => {
     expect(parseRecordQuery(p(''))).toBeUndefined()
     expect(problems(() => parseNoQuery(p('a=1')))).toContain('takes no query parameters')
     expect(problems(() => parseListQuery(p('limit=1e2')))).toContain('limit must be')
+  })
+
+  it('names in its hint exactly the parameters the list parser accepts', () => {
+    // The hint is what a client reads after a 400: it must name the real paging parameter.
+    const hint = PROBLEMS.tags_invalid_query.hint
+    expect(/\(([^)]*)\)/.exec(hint)?.[1]).toBe('type, q, cursor, limit')
+    expect(problems(() => parseListQuery(p('page=2')))).toContain(
+      'unknown parameter (allowed: type, q, cursor, limit)',
+    )
   })
 
   it('never throws anything but tags_invalid_query (fuzzed)', () => {
