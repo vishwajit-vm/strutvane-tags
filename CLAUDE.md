@@ -29,7 +29,9 @@ Tenant-scoped, typed tags on any model for Strutvane apps (spatie/laravel-tags):
 | `src/query.ts` | `withAnyTags` / `withAllTags` (`whereHas` on the app's relation) |
 | `src/http/*` | Strict query parsers, handlers, RFC 9457 responses |
 | `src/commands.ts` | `tags:pivot` |
+| `src/cli.ts` | the `strutvane.commands` module: the same command, booting the app, so `node strut` finds it (A-14) |
 | `src/provider.ts`, `src/installer.ts`, `src/install/stubs.ts` | Wiring and `node strut install:tags` |
+| `src/install/tenancy.ts` | Reads `config/tenancy.ts` (quoted keys or not) and refuses a migration that disagrees (A-15/A-16; moves to framework#151) |
 
 ## Gotchas
 
