@@ -1,6 +1,10 @@
 # strutvane-tags
 
-> **Status: 0.1 in development** (branch `feat/tags-0.1`, not on npm yet). Design: [`RFC.md`](RFC.md).
+[![npm](https://img.shields.io/npm/v/@strutvane/tags)](https://www.npmjs.com/package/@strutvane/tags)
+
+**npm:** [`@strutvane/tags`](https://www.npmjs.com/package/@strutvane/tags) · **Changelog:** [CHANGELOG.md](CHANGELOG.md) · **Docs:** [strutvane-docs.vercel.app](https://strutvane-docs.vercel.app/)
+
+> **Status:** 0.1.0 is released on npm; changes are listed in the [CHANGELOG](CHANGELOG.md). Design: [`RFC.md`](RFC.md).
 
 **Tags** for [Strutvane](https://github.com/vishwajit-vm/strutvane) apps, in the spirit of spatie/laravel-tags: typed tags on any record, kept per team (tenant), with a policy-checked JSON API.
 
