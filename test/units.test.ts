@@ -3,7 +3,7 @@
  * the policy checks, the query parsers and the error helpers.
  */
 import type { AuthUser, PolicyRegistry, PolicyTarget } from '@strutvane/framework'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
   invalid,
@@ -204,8 +204,8 @@ describe('input checks', () => {
     expect(checkType(null, settings)).toBe('')
   })
 
-  it('never throws anything but a TagsError, and never pollutes a prototype (fuzzed)', () => {
-    fc.assert(
+  it('never throws anything but a TagsError, and never pollutes a prototype (fuzzed)', async () => {
+    await fc.assert(
       fc.property(fc.jsonValue({ maxDepth: 4 }), fc.jsonValue({ maxDepth: 3 }), (a, b) => {
         for (const raw of [a, { tags: a, type: b }, { name: a, slug: b, order: a }])
           for (const check of [checkCreate, checkUpdate, checkRefsBody, checkRefs])
@@ -257,8 +257,8 @@ describe('query parsers', () => {
     )
   })
 
-  it('never throws anything but tags_invalid_query (fuzzed)', () => {
-    fc.assert(
+  it('never throws anything but tags_invalid_query (fuzzed)', async () => {
+    await fc.assert(
       fc.property(
         fc.array(
           fc.tuple(
