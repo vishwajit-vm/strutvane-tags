@@ -3,7 +3,7 @@
  * that fuzz the normaliser: whatever comes in, a slug is in normal form, idempotent, bounded and
  * made of single-script words joined by single hyphens.
  */
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
   checkSlug,
@@ -73,8 +73,8 @@ describe('slugFor', () => {
     expect([...scriptsOf('ꦗꦮ')]).toEqual(['Other'])
   })
 
-  it('is idempotent and always in normal form (fuzzed)', () => {
-    fc.assert(
+  it('is idempotent and always in normal form (fuzzed)', async () => {
+    await fc.assert(
       fc.property(fc.string({ unit: 'binary', maxLength: 60 }), (text) => {
         const result = slugFor(text)
         if (!result.ok) return
@@ -89,10 +89,10 @@ describe('slugFor', () => {
     )
   })
 
-  it('never lets a mixed Latin/Cyrillic/Greek word through (fuzzed)', () => {
+  it('never lets a mixed Latin/Cyrillic/Greek word through (fuzzed)', async () => {
     const latin = fc.constantFrom(...'abcdefghijklmnopqrstuvwxyz'.split(''))
     const lookalike = fc.constantFrom(...'аеорсухіјѕԁԛԝαοερτυν'.split(''))
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.array(latin, { minLength: 1, maxLength: 8 }),
         lookalike,
@@ -142,8 +142,8 @@ describe('normalizeName', () => {
     expect(normalizeName(name)).toEqual({ ok: false, issue })
   })
 
-  it('is bounded and free of refused characters whatever comes in (fuzzed)', () => {
-    fc.assert(
+  it('is bounded and free of refused characters whatever comes in (fuzzed)', async () => {
+    await fc.assert(
       fc.property(fc.string({ unit: 'binary', maxLength: 120 }), (text) => {
         const result = normalizeName(text)
         if (!result.ok) return
