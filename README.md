@@ -11,7 +11,7 @@
 | | |
 |---|---|
 | Package | `@strutvane/tags` |
-| Needs | `@strutvane/framework` `^0.5.0 || ^0.6.0` (peer) |
+| Needs | `@strutvane/framework` `^0.5.0 || ^0.6.0 || ^0.7.0` (peer) |
 | License | MIT © Vishwajit Mall |
 
 ## What you get
