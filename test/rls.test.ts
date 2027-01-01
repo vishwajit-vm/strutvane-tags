@@ -42,7 +42,9 @@ describe('row-level security (PGlite, runtime role)', () => {
       return Number(result.rows[0]?.['n'])
     }
     for (const table of ['tags', 'post_tag']) {
-      expect(await count(table)).toBe(0)
+      // RLS would show the runtime role no rows without a tenant, so framework 0.8 refuses the
+      // statement instead of answering 0 (framework#188).
+      await expect(count(table)).rejects.toMatchObject({ code: 'tenant_bypass_blocked_by_rls' })
       expect(await count(table, TENANT_A)).toBe(1)
       expect(await count(table, TENANT_B)).toBe(0)
     }
