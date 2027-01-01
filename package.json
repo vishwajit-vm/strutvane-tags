@@ -1,6 +1,6 @@
 {
   "name": "@strutvane/tags",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Tenant-scoped, typed tags on any model for Strutvane apps, like spatie/laravel-tags: a tags table, one pivot per taggable model, attach/detach/sync, any/all query helpers and a policy-checked JSON API.",
   "keywords": [
     "strutvane",
